@@ -57,17 +57,29 @@ export function normalizeWorkout(
     const fit = movements.fitFor(movementId);
     const reps = Math.round(firstNumber(s.repCount, s.repetition, s.prescribedReps));
 
-    // Weight: Tonal's baseWeight/avgWeight is PER-CABLE, not per-set-total.
-    // When movementSide is "Both" (a rigid bar/handle locked across both
-    // cables — barbell squats/press/deadlift/pulldown bars), each cable is
-    // independently driving half the load, so the number you'd read off the
-    // bar is double what the API reports. True independent single-arm sets
-    // ("Left"/"Right", e.g. dumbbell/alternating curls) are already correct
-    // per-side and must NOT be doubled. Bodyweight movements log 0.
+    // Weight: Tonal's baseWeight/avgWeight is PER-CABLE. For a true barbell
+    // movement (one rigid bar locked across both cables — e.g. Barbell Front
+    // Squat, Barbell Seated Overhead Press, Barbell Deadlift, Barbell Seated
+    // Lat Pulldown) each cable independently drives half the bar's total
+    // load, so the number you'd read off the bar is double the API value.
+    // Dumbbell/handle movements (even simultaneous two-handed ones, like a
+    // non-alternating Biceps Curl) report movementSide "Both" too, but each
+    // hand holds its own independent implement — that per-hand number is
+    // already what you'd log at the gym ("the dumbbell I grabbed"), and must
+    // NOT be doubled. So gate strictly on the Tonal exercise itself being a
+    // barbell movement, not on movementSide alone. Matched on the human-
+    // readable `name` field containing "barbell" — NOT `exerciseName`, which
+    // under-reports it (e.g. "Barbell Seated Lat Pulldown" has exerciseName
+    // "latPulldown", no "barbell" in it at all; checked against the full
+    // movement-map.json: 27 entries have "barbell" in `name` vs only 14 in
+    // `exerciseName`).
     // Verified against a real Barbell Front Squat set: API baseWeight=32,
-    // Tonal app displays 64 — matches reported Garmin-vs-Tonal discrepancy.
+    // Tonal app displays 64. Verified NOT to apply to a plain Biceps Curl
+    // (name "Biceps Curl", exerciseName "dumbbellBicepsCurl"), which was
+    // already correct at 16.
+    const isBarbell = !!fit?.name?.toLowerCase().includes('barbell');
     let weightRaw = firstNumber(s.baseWeight, s.avgWeight);
-    if (s.movementSide === 'Both') weightRaw *= 2;
+    if (isBarbell && s.movementSide === 'Both') weightRaw *= 2;
     if (fit && fit.onMachine === false) weightRaw = 0;
 
     // Real per-set timing from Tonal: beginTime/endTime, or the duration field

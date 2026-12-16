@@ -256,6 +256,23 @@ export class SyncService {
     const bytes = encodeFit(workout, this.config.garminDisplayUnit);
     const upload = await this.garmin!.uploadFit(bytes, workout.name);
 
+    if (upload.status === 'uploaded' && upload.uploadId && this.config.garminGearName) {
+      try {
+        const [result] = await this.garmin!.attachGear(this.config.garminGearName, [upload.uploadId]);
+        if (result?.attached) {
+          console.log(`[sync] ${activityId} -> gear "${this.config.garminGearName}" attached`);
+        } else {
+          console.warn(
+            `[sync] ${activityId} -> gear "${this.config.garminGearName}" NOT attached: ${result?.error ?? 'unknown reason'}`,
+          );
+        }
+      } catch (err) {
+        // Gear is a nice-to-have on top of a successful upload — never fail
+        // the sync itself over a gear-attach problem.
+        console.warn(`[sync] gear attach failed for ${activityId}: ${(err as Error).message}`);
+      }
+    }
+
     await this.store.recordSync({
       activityId,
       name: workout.name,

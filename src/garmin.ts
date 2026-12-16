@@ -9,6 +9,14 @@ const execFileAsync = promisify(execFile);
 const PYTHON_BIN = process.env.GARMIN_PYTHON ?? '/opt/garmin-venv/bin/python';
 const UPLOAD_SCRIPT = process.env.GARMIN_UPLOAD_SCRIPT ?? '/app/python/garmin_upload.py';
 const GEAR_SCRIPT = process.env.GARMIN_GEAR_SCRIPT ?? '/app/python/garmin_gear.py';
+const RECENT_SCRIPT = process.env.GARMIN_RECENT_SCRIPT ?? '/app/python/garmin_recent.py';
+
+export interface RecentActivity {
+  activityId: string;
+  name?: string;
+  startTimeGMT?: string;
+  startTimeLocal?: string;
+}
 
 export interface UploadResult {
   status: 'uploaded' | 'duplicate';
@@ -126,6 +134,42 @@ export class Garmin {
       if (!line) return { activityId, attached: false, error: 'no result returned for this activity id' };
       return { activityId, attached: line.status === 'attached', error: line.error };
     });
+  }
+
+  /**
+   * Recent activities from Garmin's own history, newest first. Used to
+   * recover a correct activity id when a stored one turns out to be wrong
+   * (e.g. the pre-fix uploader bug that stored the import batch id instead
+   * of the real activity id) by matching on start time.
+   */
+  async listRecent(limit = 50): Promise<RecentActivity[]> {
+    let stdout: string;
+    try {
+      const res = await execFileAsync(PYTHON_BIN, [RECENT_SCRIPT, this.tokenDir, String(limit)], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      stdout = res.stdout;
+    } catch (err) {
+      const e = err as { stdout?: string; message?: string };
+      if (!e.stdout) throw new Error(`Garmin recent-activities lookup failed to run: ${e.message ?? String(err)}`);
+      stdout = e.stdout;
+    }
+
+    const results: RecentActivity[] = [];
+    for (const l of stdout.split(/\r?\n/)) {
+      if (!l.startsWith('RESULT:')) continue;
+      try {
+        const parsed = JSON.parse(l.slice('RESULT:'.length));
+        if (parsed.status === 'error' || parsed.status === 'auth_error') {
+          throw new Error(parsed.error ?? 'unknown error listing recent activities');
+        }
+        results.push(parsed as RecentActivity);
+      } catch (e) {
+        if (e instanceof SyntaxError) continue;
+        throw e;
+      }
+    }
+    return results;
   }
 }
 

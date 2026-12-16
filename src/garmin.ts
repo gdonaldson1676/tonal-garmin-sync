@@ -8,6 +8,15 @@ const execFileAsync = promisify(execFile);
 
 const PYTHON_BIN = process.env.GARMIN_PYTHON ?? '/opt/garmin-venv/bin/python';
 const UPLOAD_SCRIPT = process.env.GARMIN_UPLOAD_SCRIPT ?? '/app/python/garmin_upload.py';
+const GEAR_SCRIPT = process.env.GARMIN_GEAR_SCRIPT ?? '/app/python/garmin_gear.py';
+const RECENT_SCRIPT = process.env.GARMIN_RECENT_SCRIPT ?? '/app/python/garmin_recent.py';
+
+export interface RecentActivity {
+  activityId: string;
+  name?: string;
+  startTimeGMT?: string;
+  startTimeLocal?: string;
+}
 
 export interface UploadResult {
   status: 'uploaded' | 'duplicate';
@@ -18,6 +27,14 @@ interface UploaderResult {
   status: 'uploaded' | 'duplicate' | 'auth_error' | 'error';
   uploadId?: string | number;
   error?: string;
+}
+
+interface GearResult {
+  activityId?: string;
+  status: 'attached' | 'auth_error' | 'error';
+  gearUuid?: string;
+  error?: string;
+  availableGear?: string[];
 }
 
 /**
@@ -66,6 +83,93 @@ export class Garmin {
     } finally {
       await fs.rm(tmp, { force: true });
     }
+  }
+
+  /**
+   * Attach a named gear item (e.g. "Tonal") to one or more already-uploaded
+   * Garmin activities. Best-effort per activity id — one bad id in a batch
+   * does not throw; check each returned entry's `attached` flag. Throws only
+   * on an outright failure to resolve the gear (bad name, auth, API error),
+   * since that affects every id in the batch identically.
+   */
+  async attachGear(
+    gearName: string,
+    activityIds: Array<string | number>,
+  ): Promise<Array<{ activityId: string; attached: boolean; error?: string }>> {
+    if (activityIds.length === 0) return [];
+    const ids = activityIds.map(String);
+    let stdout: string;
+    try {
+      const res = await execFileAsync(PYTHON_BIN, [GEAR_SCRIPT, this.tokenDir, gearName, ...ids], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      stdout = res.stdout;
+    } catch (err) {
+      const e = err as { stdout?: string; message?: string };
+      if (!e.stdout) throw new Error(`Garmin gear-attach failed to run: ${e.message ?? String(err)}`);
+      stdout = e.stdout;
+    }
+
+    const lines = stdout
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('RESULT:'))
+      .map((l) => {
+        try {
+          return JSON.parse(l.slice('RESULT:'.length)) as GearResult;
+        } catch {
+          return { status: 'error', error: `unparseable RESULT: ${l.slice(0, 300)}` } as GearResult;
+        }
+      });
+
+    // A lookup-level failure (bad gear name, auth) has no activityId and
+    // applies to the whole batch.
+    const batchFailure = lines.find((l) => !l.activityId && l.status !== 'attached');
+    if (batchFailure) {
+      const hint = batchFailure.availableGear ? ` Available gear: ${batchFailure.availableGear.join(', ')}.` : '';
+      throw new Error(`Garmin gear lookup for "${gearName}" failed: ${batchFailure.error ?? 'unknown error'}.${hint}`);
+    }
+
+    return ids.map((activityId) => {
+      const line = lines.find((l) => l.activityId === activityId);
+      if (!line) return { activityId, attached: false, error: 'no result returned for this activity id' };
+      return { activityId, attached: line.status === 'attached', error: line.error };
+    });
+  }
+
+  /**
+   * Recent activities from Garmin's own history, newest first. Used to
+   * recover a correct activity id when a stored one turns out to be wrong
+   * (e.g. the pre-fix uploader bug that stored the import batch id instead
+   * of the real activity id) by matching on start time.
+   */
+  async listRecent(limit = 50): Promise<RecentActivity[]> {
+    let stdout: string;
+    try {
+      const res = await execFileAsync(PYTHON_BIN, [RECENT_SCRIPT, this.tokenDir, String(limit)], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      stdout = res.stdout;
+    } catch (err) {
+      const e = err as { stdout?: string; message?: string };
+      if (!e.stdout) throw new Error(`Garmin recent-activities lookup failed to run: ${e.message ?? String(err)}`);
+      stdout = e.stdout;
+    }
+
+    const results: RecentActivity[] = [];
+    for (const l of stdout.split(/\r?\n/)) {
+      if (!l.startsWith('RESULT:')) continue;
+      try {
+        const parsed = JSON.parse(l.slice('RESULT:'.length));
+        if (parsed.status === 'error' || parsed.status === 'auth_error') {
+          throw new Error(parsed.error ?? 'unknown error listing recent activities');
+        }
+        results.push(parsed as RecentActivity);
+      } catch (e) {
+        if (e instanceof SyntaxError) continue;
+        throw e;
+      }
+    }
+    return results;
   }
 }
 

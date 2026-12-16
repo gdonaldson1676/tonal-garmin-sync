@@ -84,7 +84,20 @@ def upload(fit_path, tokenstore):
     upload_id = None
     if isinstance(body, dict):
         detailed = body.get("detailedImportResult") or {}
-        upload_id = detailed.get("uploadId")
+        # IMPORTANT: detailedImportResult.uploadId is the *import batch* id,
+        # not a usable activity id (add_gear_to_activity/get_activity 404 on
+        # it). The actual Garmin Connect activity id lives in
+        # detailedImportResult.successes[0].internalId. Confirmed via a real
+        # upload: uploadId and internalId are different numbers, and only
+        # internalId resolves as a real activity.
+        successes = detailed.get("successes") or []
+        if successes and isinstance(successes[0], dict):
+            upload_id = successes[0].get("internalId")
+        if upload_id is None:
+            # Fall back to the old (wrong) field rather than silently
+            # dropping the id -- better a maybe-wrong id than none at all,
+            # and this signals the shape changed so it's visible in logs.
+            upload_id = detailed.get("uploadId")
 
     out({"status": "uploaded", "uploadId": upload_id, "httpStatus": status_code})
 

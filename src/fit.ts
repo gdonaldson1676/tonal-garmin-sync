@@ -57,10 +57,17 @@ export function normalizeWorkout(
     const fit = movements.fitFor(movementId);
     const reps = Math.round(firstNumber(s.repCount, s.repetition, s.prescribedReps));
 
-    // Weight: send Tonal's nominal set weight (baseWeight) as-is — Tonal already
-    // reports it correctly per attachment (handles = per-hand, barbell = combined,
-    // single-cable rope = that cable). Bodyweight movements log 0.
+    // Weight: Tonal's baseWeight/avgWeight is PER-CABLE, not per-set-total.
+    // When movementSide is "Both" (a rigid bar/handle locked across both
+    // cables — barbell squats/press/deadlift/pulldown bars), each cable is
+    // independently driving half the load, so the number you'd read off the
+    // bar is double what the API reports. True independent single-arm sets
+    // ("Left"/"Right", e.g. dumbbell/alternating curls) are already correct
+    // per-side and must NOT be doubled. Bodyweight movements log 0.
+    // Verified against a real Barbell Front Squat set: API baseWeight=32,
+    // Tonal app displays 64 — matches reported Garmin-vs-Tonal discrepancy.
     let weightRaw = firstNumber(s.baseWeight, s.avgWeight);
+    if (s.movementSide === 'Both') weightRaw *= 2;
     if (fit && fit.onMachine === false) weightRaw = 0;
 
     // Real per-set timing from Tonal: beginTime/endTime, or the duration field

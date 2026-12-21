@@ -63,8 +63,8 @@ check('401 is an auth failure', isAuthFailure(Object.assign(new Error('x'), { st
 check('isHttpStatus detects 404', isHttpStatus(err404, 404));
 
 console.log('\n== barbell moves log the bar, not one cable ==');
-check('barbell doubles', barLoadFactor('Barbell Front Squat', 'Both') === 2);
-check('two-handed handles stay per hand', barLoadFactor('Bench Press', 'Both') === 1);
+check('barbell doubles', barLoadFactor('Barbell Front Squat') === 2);
+check('two-handed handles stay per hand', barLoadFactor('Bench Press') === 1);
 {
   const wo = normalizeWorkout(
     { id: 'w' },
@@ -104,6 +104,27 @@ check(
   'failure carries a human-readable reason',
   (results.find((r) => r.activityId === 'c')?.error ?? '').includes('no per-set detail'),
 );
+
+console.log('\n== GET /sets: weight and 1RM are the bar, volume is untouched ==');
+priv.tonal = Object.assign(Object.create(Tonal.prototype), {
+  getAllActivitySummaries: async () => [{ id: 'h', name: 'H', timestamp: '2026-11-26T18:00:00Z', activityType: 'Internal' }],
+  getWorkoutDetail: async () => ({
+    workoutSetActivity: [
+      { movementId: 'bar', repCount: 8, baseWeight: 65.5, oneRepMax: 87.5, volume: 1147, movementSide: 'Both' },
+      { movementId: 'bar', repCount: 8, baseWeight: 40, movementSide: 'Left' },
+      { movementId: 'handle', repCount: 8, baseWeight: 31, oneRepMax: 41.5, movementSide: 'Both' },
+      { movementId: 'bar', repCount: 8, baseWeight: null, avgWeight: null, oneRepMax: null },
+    ],
+  }),
+});
+priv.movements = {
+  nameFor: (id: string) => (id === 'bar' ? 'Barbell Front Squat' : 'Bench Press'), fitFor: () => undefined, load: async () => {},
+};
+const hist = await service.setHistory();
+check('barbell row', hist[0].weight === 131 && hist[0].oneRepMax === 175 && hist[0].volume === 1147, JSON.stringify(hist[0]));
+check('one-sided barbell row doubles too', hist[1].weight === 80);
+check('handle row unchanged', hist[2].weight === 31 && hist[2].oneRepMax === 41.5);
+check('missing weight stays missing, not 0', hist[3].weight === undefined && hist[3].oneRepMax === undefined);
 
 await fs.rm(dir, { recursive: true, force: true });
 

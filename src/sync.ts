@@ -114,7 +114,7 @@ export class SyncService {
         // Bodyweight moves carry a nominal weight that means nothing (see fit.ts).
         const onMachine = this.movements!.fitFor(movementId)?.onMachine !== false;
         const weight = set.baseWeight ?? set.avgWeight;
-        const factor = barLoadFactor(exercise, set.movementSide);
+        const factor = barLoadFactor(exercise);
         rows.push({
           activityId,
           date,
@@ -124,9 +124,10 @@ export class SyncService {
           side: set.movementSide,
           // repCount is the reps performed; `repetition` is the set number.
           reps: Math.round(set.repCount ?? set.prescribedReps ?? 0),
-          weight: onMachine && weight !== undefined ? weight * factor : undefined,
+          weight: onMachine && weight != null ? weight * factor : undefined,
+          // Already the total across both cables, so no factor.
           volume: round1(set.volume),
-          oneRepMax: onMachine && set.oneRepMax !== undefined ? round1(set.oneRepMax * factor) : undefined,
+          oneRepMax: onMachine && set.oneRepMax != null ? round1(set.oneRepMax * factor) : undefined,
         });
       }
     }

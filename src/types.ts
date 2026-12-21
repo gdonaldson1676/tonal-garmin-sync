@@ -47,7 +47,7 @@ export interface TonalSetActivityLoose {
   repCount?: number;
   repetitionTotal?: number;
   prescribedReps?: number;
-  /** actual weight lifted, in TONAL_WEIGHT_UNIT — `baseWeight` is the one used */
+  /** weight per cable, in TONAL_WEIGHT_UNIT — `baseWeight` is the one used, see barLoadFactor */
   avgWeight?: number;
   baseWeight?: number;
   maxWeight?: number;

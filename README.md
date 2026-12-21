@@ -152,7 +152,8 @@ python/
   Read-only: every performed set (`date, workout, exercise, set, side, reps,
   weight, volume, oneRepMax, activityId`) of every workout on or after `since`,
   oldest first. Omit `since` for your whole history (a few minutes). Weights are
-  in `TONAL_WEIGHT_UNIT`.
+  in `TONAL_WEIGHT_UNIT`: the full bar for barbell moves (half the bar before
+  December 2026), per hand for handles.
 - `GET /health` — liveness, no auth.
 
 ## Limitations and risks

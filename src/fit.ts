@@ -27,6 +27,14 @@ function setArray(detail: TonalWorkoutDetailLoose): TonalSetActivityLoose[] {
 }
 
 /**
+ * Tonal reports weight per cable. A barbell hangs from both cables, so the bar's
+ * load, and the number the Tonal app shows, is double. Handles stay per hand.
+ */
+export function barLoadFactor(movementName: string, side?: string): number {
+  return side === 'Both' && /barbell/i.test(movementName) ? 2 : 1;
+}
+
+/**
  * Turn the (loosely-typed) Tonal detail + summary into a clean, FIT-ready
  * workout. Tonal does not appear to give per-set timestamps, so we lay the sets
  * out sequentially across the workout's start..duration window with an even
@@ -57,10 +65,8 @@ export function normalizeWorkout(
     const fit = movements.fitFor(movementId);
     const reps = Math.round(firstNumber(s.repCount, s.repetition, s.prescribedReps));
 
-    // Weight: send Tonal's nominal set weight (baseWeight) as-is — Tonal already
-    // reports it correctly per attachment (handles = per-hand, barbell = combined,
-    // single-cable rope = that cable). Bodyweight movements log 0.
-    let weightRaw = firstNumber(s.baseWeight, s.avgWeight);
+    // Weight as the Tonal app shows it. Bodyweight movements log 0.
+    let weightRaw = firstNumber(s.baseWeight, s.avgWeight) * barLoadFactor(movements.nameFor(movementId), s.movementSide);
     if (fit && fit.onMachine === false) weightRaw = 0;
 
     // Real per-set timing from Tonal: beginTime/endTime, or the duration field

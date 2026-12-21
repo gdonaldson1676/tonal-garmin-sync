@@ -31,7 +31,7 @@ export interface FitMapping {
   exerciseName: string | null;
   /** numeric exercise_name value within the category, for the SET message. */
   subtype: number | null;
-  /** false for bodyweight movements -> log weight 0. Weight is otherwise baseWeight as-is. */
+  /** false for bodyweight movements -> log weight 0. Otherwise see barLoadFactor in fit.ts. */
   onMachine: boolean;
 }
 

@@ -3,7 +3,7 @@ import { Tonal, activityIdOf, isAuthFailure, isHttpStatus, isSyncable } from './
 import { Movements } from './movements.js';
 import { Garmin } from './garmin.js';
 import { Store } from './store.js';
-import { encodeFit, normalizeWorkout } from './fit.js';
+import { barLoadFactor, encodeFit, normalizeWorkout } from './fit.js';
 import type { SetHistoryRow, TonalActivitySummaryLoose, TonalSetActivityLoose } from './types.js';
 
 export type SyncStatus = 'synced' | 'duplicate' | 'skipped' | 'no-activity' | 'would-sync' | 'failed';
@@ -113,6 +113,8 @@ export class SyncService {
         if (exercise === 'Rest') continue;
         // Bodyweight moves carry a nominal weight that means nothing (see fit.ts).
         const onMachine = this.movements!.fitFor(movementId)?.onMachine !== false;
+        const weight = set.baseWeight ?? set.avgWeight;
+        const factor = barLoadFactor(exercise, set.movementSide);
         rows.push({
           activityId,
           date,
@@ -122,9 +124,9 @@ export class SyncService {
           side: set.movementSide,
           // repCount is the reps performed; `repetition` is the set number.
           reps: Math.round(set.repCount ?? set.prescribedReps ?? 0),
-          weight: onMachine ? (set.baseWeight ?? set.avgWeight) : undefined,
+          weight: onMachine && weight !== undefined ? weight * factor : undefined,
           volume: round1(set.volume),
-          oneRepMax: onMachine ? round1(set.oneRepMax) : undefined,
+          oneRepMax: onMachine && set.oneRepMax !== undefined ? round1(set.oneRepMax * factor) : undefined,
         });
       }
     }

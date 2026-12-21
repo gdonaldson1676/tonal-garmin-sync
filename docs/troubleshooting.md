@@ -160,9 +160,9 @@ docker compose exec tonal-garmin-sync npm run check:hr
 
 ### Weights look wrong
 
-Tonal reports weight per attachment already: handles are per-hand, a barbell is
-the combined figure, a single-cable rope is that cable. The service sends that
-figure as-is, which matches what the Tonal app shows you.
+Tonal reports weight per cable. The service doubles it for barbell moves and sends
+everything else as-is (handles are per hand), which matches what the Tonal app
+shows you. Workouts uploaded before this fix show half the bar's load in Garmin.
 
 - **Bodyweight move showing a weight**, or the reverse → the `onMachine` flag,
   see [movement-map.md](movement-map.md#fixing-a-wrong-mapping)

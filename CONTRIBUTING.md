@@ -84,8 +84,9 @@ relevant file:
   Garmin libraries can't get through Garmin's WAF/MFA. This isn't accidental.
 - **JSON file instead of a database** (`src/store.ts`) — the dataset is a few
   hundred ids; SQLite would add a native build toolchain to the image.
-- **`weight` is `baseWeight` as-is** (`src/fit.ts`) — Tonal already reports it
-  correctly per attachment. Don't "fix" it by doubling for two-handed moves.
+- **`weight` is `baseWeight`, doubled only for barbell moves** (`barLoadFactor` in
+  `src/fit.ts`) — Tonal reports it per cable. Handles are per hand, so don't double
+  other two-handed moves.
 
 ## Reporting a bug
 

@@ -17,7 +17,7 @@
  * Output (DATA_DIR/movement-map.json by default, which the service prefers over
  * the bundled map) is keyed by movementId:
  *   { name, category, exerciseName, subtype, onMachine }
- * Weight handling downstream: baseWeight as-is; onMachine === false -> 0.
+ * Weight handling downstream: see barLoadFactor in src/fit.ts; onMachine === false -> 0.
  *
  * See docs/movement-map.md.
  */

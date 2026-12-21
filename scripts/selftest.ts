@@ -17,6 +17,8 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { barLoadFactor, normalizeWorkout } from '../src/fit.js';
+import type { Movements } from '../src/movements.js';
 import { Tonal, isSyncable, isAuthFailure, isHttpStatus } from '../src/tonal.js';
 import { SyncService } from '../src/sync.js';
 import type { SyncResult } from '../src/sync.js';
@@ -59,6 +61,19 @@ check('404 is not an auth failure', !isAuthFailure(err404));
 check('expired-token message is an auth failure', isAuthFailure(errAuth));
 check('401 is an auth failure', isAuthFailure(Object.assign(new Error('x'), { statusCode: 401 })));
 check('isHttpStatus detects 404', isHttpStatus(err404, 404));
+
+console.log('\n== barbell moves log the bar, not one cable ==');
+check('barbell doubles', barLoadFactor('Barbell Front Squat', 'Both') === 2);
+check('two-handed handles stay per hand', barLoadFactor('Bench Press', 'Both') === 1);
+{
+  const wo = normalizeWorkout(
+    { id: 'w' },
+    { workoutSetActivity: [{ movementId: 'm1', repCount: 8, baseWeight: 65.5, movementSide: 'Both' }] },
+    { nameFor: () => 'Barbell Front Squat', fitFor: () => undefined } as unknown as Movements,
+    'lb',
+  );
+  check('65.5 lb per cable uploads as 131 lb', Math.abs(wo.sets[0].weightKg / 0.45359237 - 131) < 0.01, String(wo.sets[0].weightKg));
+}
 
 console.log('\n== issue #1: a 404 mid-batch does not abandon the rest ==');
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tgs-test-'));

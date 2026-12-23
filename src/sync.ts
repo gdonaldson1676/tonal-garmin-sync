@@ -256,6 +256,19 @@ export class SyncService {
     const bytes = encodeFit(workout, this.config.garminDisplayUnit);
     const upload = await this.garmin!.uploadFit(bytes, workout.name);
 
+    // Record the sync BEFORE attempting gear attach. Gear is a nice-to-have on
+    // top of a successful upload: if the gear call hangs or fails, a workout
+    // that already uploaded must still come out of this function recorded as
+    // synced, not lost to a slow/broken follow-up call.
+    await this.store.recordSync({
+      activityId,
+      name: workout.name,
+      syncedAt: new Date().toISOString(),
+      garminStatus: upload.status,
+      garminUploadId: upload.uploadId,
+      setCount: workout.sets.length,
+    });
+
     if (upload.status === 'uploaded' && upload.uploadId && this.config.garminGearName) {
       try {
         const [result] = await this.garmin!.attachGear(this.config.garminGearName, [upload.uploadId]);
@@ -267,20 +280,9 @@ export class SyncService {
           );
         }
       } catch (err) {
-        // Gear is a nice-to-have on top of a successful upload — never fail
-        // the sync itself over a gear-attach problem.
         console.warn(`[sync] gear attach failed for ${activityId}: ${(err as Error).message}`);
       }
     }
-
-    await this.store.recordSync({
-      activityId,
-      name: workout.name,
-      syncedAt: new Date().toISOString(),
-      garminStatus: upload.status,
-      garminUploadId: upload.uploadId,
-      setCount: workout.sets.length,
-    });
 
     console.log(`[sync] ${activityId} -> Garmin: ${upload.status}`);
     return {

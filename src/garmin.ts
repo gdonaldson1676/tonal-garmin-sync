@@ -20,12 +20,16 @@ export interface RecentActivity {
 
 export interface UploadResult {
   status: 'uploaded' | 'duplicate';
-  uploadId?: string | number;
+  /** Real Garmin Connect activity id; undefined if Garmin never reported it. */
+  activityId?: string;
+  /** Garmin's import-batch id. Diagnostic only — NOT an activity id. */
+  importId?: string | number;
 }
 
 interface UploaderResult {
   status: 'uploaded' | 'duplicate' | 'auth_error' | 'error';
-  uploadId?: string | number;
+  activityId?: string | null;
+  importId?: string | number | null;
   error?: string;
 }
 
@@ -142,6 +146,36 @@ export class Garmin {
    * (e.g. the pre-fix uploader bug that stored the import batch id instead
    * of the real activity id) by matching on start time.
    */
+  /**
+   * Find the Garmin activity whose start time is closest to `start`, within
+   * `toleranceMs`. Used when the uploader couldn't get the activity id from
+   * Garmin directly. Retries briefly since a fresh upload can take a few
+   * seconds to show up in the activity list.
+   *
+   * Refuses to guess: if more than one activity is in the window (e.g. the
+   * same workout was also recorded on a watch), only an exact name match is
+   * accepted; otherwise returns undefined so nothing gets tagged wrongly.
+   */
+  async findActivityByStart(
+    start: Date,
+    name: string,
+    toleranceMs = 5 * 60 * 1000,
+    tries = 3,
+    delayMs = 5000,
+  ): Promise<string | undefined> {
+    for (let attempt = 1; attempt <= tries; attempt++) {
+      const recent = await this.listRecent(20);
+      const inWindow = pickByStart(recent, start, toleranceMs);
+      if (inWindow.length === 1) return inWindow[0].activityId;
+      if (inWindow.length > 1) {
+        const named = inWindow.filter((a) => (a.name ?? '').trim() === name.trim());
+        return named.length === 1 ? named[0].activityId : undefined;
+      }
+      if (attempt < tries) await new Promise((r) => setTimeout(r, delayMs));
+    }
+    return undefined;
+  }
+
   async listRecent(limit = 50): Promise<RecentActivity[]> {
     let stdout: string;
     try {
@@ -173,9 +207,24 @@ export class Garmin {
   }
 }
 
+/** Activities whose GMT start is within `toleranceMs` of `start`. Exported for tests. */
+export function pickByStart(recent: RecentActivity[], start: Date, toleranceMs: number): RecentActivity[] {
+  return recent.filter((a) => {
+    if (!a.startTimeGMT) return false;
+    const t = Date.parse(a.startTimeGMT.replace(' ', 'T') + 'Z');
+    return !Number.isNaN(t) && Math.abs(t - start.getTime()) <= toleranceMs;
+  });
+}
+
 function interpret(res: UploaderResult): UploadResult {
   if (res.status === 'duplicate') return { status: 'duplicate' };
-  if (res.status === 'uploaded') return { status: 'uploaded', uploadId: res.uploadId };
+  if (res.status === 'uploaded') {
+    return {
+      status: 'uploaded',
+      activityId: res.activityId ? String(res.activityId) : undefined,
+      importId: res.importId ?? undefined,
+    };
+  }
   throw new Error(`Garmin upload ${res.status}: ${res.error ?? 'unknown error'}`);
 }
 

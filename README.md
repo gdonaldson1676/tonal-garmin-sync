@@ -23,6 +23,10 @@ No phone notification? It can poll instead — see [iPhone & polling](docs/iphon
 - Heart-rate graph, zones and training effect, if you pair an HR monitor to your Tonal
 - Warm-up and cool-down blocks
 - Calories from Tonal
+- The workout's Tonal name as the Garmin title ("Full Body Strength", not "Strength Training")
+- Meditation, yoga, mobility, Pilates, breathwork and HIIT sessions filed under
+  the matching Garmin activity type; strength and custom workouts stay Strength Training
+- Optionally, a Garmin event type on every activity (`GARMIN_EVENT_TYPE`, e.g. `fitness`)
 - No duplicates, ever — each workout syncs once
 
 ## What you need
@@ -99,6 +103,33 @@ docker compose exec tonal-garmin-sync npm run backfill -- 5         # do it
 - **Android:** wire up the Home Assistant trigger → [docs/home-assistant.md](docs/home-assistant.md)
 - **iPhone, or no Home Assistant:** set `POLL_INTERVAL_MINUTES=20` in `.env` → [docs/iphone.md](docs/iphone.md)
 
+## Titles, activity type and event type
+
+Garmin names every uploaded file after its sport, so without help every Tonal
+workout lands as "Strength Training", filed as Uncategorized. Right after each upload the
+service updates the Garmin activity:
+
+- **Title** — set to the Tonal workout name. `GARMIN_SET_TITLE=false` turns this off.
+- **Activity type** — taken from Tonal's training-type label. Meditation, Yoga,
+  Mobility, Pilates, Breathwork and HIIT map to the Garmin type of the same name;
+  anything else (Strength, or no label, which is what custom workouts carry)
+  stays Strength Training.
+- **Event type** — only if `GARMIN_EVENT_TYPE` is set. One of `race`,
+  `recreation`, `special_event`, `training`, `transportation`, `touring`,
+  `geocaching`, `fitness`, `uncategorized`.
+
+This step is best-effort: if Garmin rejects it, the workout is still synced and
+the log says what didn't apply. To give workouts synced before this existed the
+same treatment (nothing is re-uploaded):
+
+```bash
+docker compose exec tonal-garmin-sync npm run apply-details -- --dry   # preview
+docker compose exec tonal-garmin-sync npm run apply-details            # do it
+```
+
+If your synced workouts predate the activity-id fix, run `npm run fix-garmin-ids`
+first — `apply-details` trusts the stored Garmin id.
+
 ## Documentation
 
 | Guide | What's in it |
@@ -130,6 +161,7 @@ src/
   sync.ts       orchestration: fetch → dedup → detail → FIT → upload → record
   tonal.ts      ts-tonal-client wrapper + the raw per-set detail call
   garmin.ts     shells out to the Python uploader; token-store handling
+  garmin-types.ts  Tonal training type → Garmin activity type; event types
   fit.ts        normalize a workout + encode the strength FIT file
   movements.ts  movement id → name cache, and → FIT exercise mapping
   store.ts      JSON dedup/audit log
@@ -140,6 +172,7 @@ config/
   fit-exercises.json  every valid FIT exercise name, for reference
 python/
   garmin_upload.py     the single upload call
+  garmin_details.py    sets title / activity type / event type after upload
   garmin_bootstrap.py  the one-time interactive login
 ```
 

@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import type { GarminActivityType, GarminEventType } from './garmin-types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -10,6 +11,16 @@ const PYTHON_BIN = process.env.GARMIN_PYTHON ?? '/opt/garmin-venv/bin/python';
 const UPLOAD_SCRIPT = process.env.GARMIN_UPLOAD_SCRIPT ?? '/app/python/garmin_upload.py';
 const GEAR_SCRIPT = process.env.GARMIN_GEAR_SCRIPT ?? '/app/python/garmin_gear.py';
 const RECENT_SCRIPT = process.env.GARMIN_RECENT_SCRIPT ?? '/app/python/garmin_recent.py';
+const DETAILS_SCRIPT = process.env.GARMIN_DETAILS_SCRIPT ?? '/app/python/garmin_details.py';
+
+export interface DetailsResult {
+  activityId?: string;
+  status: 'updated' | 'partial' | 'error' | 'auth_error';
+  applied?: string[];
+  errors?: Record<string, string>;
+  now?: { name?: string; typeKey?: string; eventTypeKey?: string } | null;
+  error?: string;
+}
 
 export interface RecentActivity {
   activityId: string;
@@ -87,6 +98,34 @@ export class Garmin {
     } finally {
       await fs.rm(tmp, { force: true });
     }
+  }
+
+  /**
+   * Set title / activity type / event type on an already-uploaded activity.
+   * Best-effort: returns what Garmin applied and what it now holds; throws only
+   * if the helper couldn't run or couldn't authenticate.
+   */
+  async setDetails(
+    activityId: string,
+    details: { name?: string; activityType?: GarminActivityType; eventType?: GarminEventType },
+  ): Promise<DetailsResult> {
+    const spec = JSON.stringify([{ activityId, ...details }]);
+    let stdout: string;
+    try {
+      const res = await execFileAsync(PYTHON_BIN, [DETAILS_SCRIPT, this.tokenDir, spec], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      stdout = res.stdout;
+    } catch (err) {
+      const e = err as { stdout?: string; message?: string };
+      if (!e.stdout) throw new Error(`Garmin details update failed to run: ${e.message ?? String(err)}`);
+      stdout = e.stdout;
+    }
+    const line = stdout.split(/\r?\n/).find((l) => l.startsWith('RESULT:'));
+    if (!line) throw new Error(`Garmin details update returned no RESULT line: ${stdout.slice(0, 300)}`);
+    const parsed = JSON.parse(line.slice('RESULT:'.length)) as DetailsResult;
+    if (!parsed.activityId) throw new Error(`Garmin details update failed: ${parsed.error ?? parsed.status}`);
+    return parsed;
   }
 
   /**

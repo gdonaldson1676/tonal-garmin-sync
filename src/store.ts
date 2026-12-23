@@ -79,6 +79,11 @@ export class Store {
     return this.data.syncedActivities[activityId];
   }
 
+  /** All synced records, keyed by Tonal activity id. Read-only snapshot. */
+  allRecords(): Record<string, SyncRecord> {
+    return { ...this.data.syncedActivities };
+  }
+
   async recordSync(record: SyncRecord): Promise<void> {
     this.data.syncedActivities[record.activityId] = record;
     await this.flush();

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { parseEventType, type GarminEventType } from './garmin-types.js';
 
 function required(name: string): string {
   const v = process.env[name];
@@ -37,6 +38,12 @@ export interface Config {
   pollIntervalMinutes: number;
   /** How many recent activities a poll examines (catches back-to-back workouts). */
   pollLookback: number;
+  /** Optional Garmin gear name (e.g. "Tonal") attached to every synced activity. Unset = skip. */
+  garminGearName?: string;
+  /** Optional Garmin event type (e.g. "fitness") set on every synced activity. Unset = leave Garmin's default. */
+  garminEventType?: GarminEventType;
+  /** Set the Garmin activity title to the Tonal workout name. Default on; GARMIN_SET_TITLE=false to skip. */
+  garminSetTitle?: boolean;
 }
 
 function unit(name: string, fallback: 'lb' | 'kg'): 'lb' | 'kg' {
@@ -79,5 +86,10 @@ export function loadConfig(): Config {
     garminDisplayUnit: unit('GARMIN_DISPLAY_UNIT', 'kg'),
     pollIntervalMinutes,
     pollLookback: Math.max(1, integer('POLL_LOOKBACK', 3)),
+    garminGearName: optional('GARMIN_GEAR_NAME', '').trim() || undefined,
+    garminEventType: optional('GARMIN_EVENT_TYPE', '').trim()
+      ? parseEventType(optional('GARMIN_EVENT_TYPE', ''))
+      : undefined,
+    garminSetTitle: !/^(false|0|no|off)$/i.test(optional('GARMIN_SET_TITLE', 'true').trim()),
   };
 }

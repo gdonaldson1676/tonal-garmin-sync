@@ -8,6 +8,13 @@
  * time (pulled fresh from Tonal for each record, compared against Garmin's
  * own recent-activity list) rather than guessing — no delete, no resync.
  *
+ * IMPORTANT: stop the running sync service before running this, then start
+ * it again after. The live service keeps its own in-memory copy of the sync
+ * records, and Store.refresh()'s disk/memory merge favors memory on conflict
+ * — so if the service is still running, its next write (or its own
+ * recordSync call) writes the old, wrong id straight back over the fix this
+ * script just made.
+ *
  *   npm run fix-garmin-ids -- --dry     # show proposed matches, change nothing
  *   npm run fix-garmin-ids --            # apply: rewrite sync-state.json in place
  */

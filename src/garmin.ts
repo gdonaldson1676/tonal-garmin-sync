@@ -8,16 +8,37 @@ const execFileAsync = promisify(execFile);
 
 const PYTHON_BIN = process.env.GARMIN_PYTHON ?? '/opt/garmin-venv/bin/python';
 const UPLOAD_SCRIPT = process.env.GARMIN_UPLOAD_SCRIPT ?? '/app/python/garmin_upload.py';
+const GEAR_SCRIPT = process.env.GARMIN_GEAR_SCRIPT ?? '/app/python/garmin_gear.py';
+const RECENT_SCRIPT = process.env.GARMIN_RECENT_SCRIPT ?? '/app/python/garmin_recent.py';
+
+export interface RecentActivity {
+  activityId: string;
+  name?: string;
+  startTimeGMT?: string;
+  startTimeLocal?: string;
+}
 
 export interface UploadResult {
   status: 'uploaded' | 'duplicate';
-  uploadId?: string | number;
+  /** Real Garmin Connect activity id; undefined if Garmin never reported it. */
+  activityId?: string;
+  /** Garmin's import-batch id. Diagnostic only — NOT an activity id. */
+  importId?: string | number;
 }
 
 interface UploaderResult {
   status: 'uploaded' | 'duplicate' | 'auth_error' | 'error';
-  uploadId?: string | number;
+  activityId?: string | null;
+  importId?: string | number | null;
   error?: string;
+}
+
+interface GearResult {
+  activityId?: string;
+  status: 'attached' | 'auth_error' | 'error';
+  gearUuid?: string;
+  error?: string;
+  availableGear?: string[];
 }
 
 /**
@@ -67,11 +88,143 @@ export class Garmin {
       await fs.rm(tmp, { force: true });
     }
   }
+
+  /**
+   * Attach a named gear item (e.g. "Tonal") to one or more already-uploaded
+   * Garmin activities. Best-effort per activity id — one bad id in a batch
+   * does not throw; check each returned entry's `attached` flag. Throws only
+   * on an outright failure to resolve the gear (bad name, auth, API error),
+   * since that affects every id in the batch identically.
+   */
+  async attachGear(
+    gearName: string,
+    activityIds: Array<string | number>,
+  ): Promise<Array<{ activityId: string; attached: boolean; error?: string }>> {
+    if (activityIds.length === 0) return [];
+    const ids = activityIds.map(String);
+    let stdout: string;
+    try {
+      const res = await execFileAsync(PYTHON_BIN, [GEAR_SCRIPT, this.tokenDir, gearName, ...ids], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      stdout = res.stdout;
+    } catch (err) {
+      const e = err as { stdout?: string; message?: string };
+      if (!e.stdout) throw new Error(`Garmin gear-attach failed to run: ${e.message ?? String(err)}`);
+      stdout = e.stdout;
+    }
+
+    const lines = stdout
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('RESULT:'))
+      .map((l) => {
+        try {
+          return JSON.parse(l.slice('RESULT:'.length)) as GearResult;
+        } catch {
+          return { status: 'error', error: `unparseable RESULT: ${l.slice(0, 300)}` } as GearResult;
+        }
+      });
+
+    // A lookup-level failure (bad gear name, auth) has no activityId and
+    // applies to the whole batch.
+    const batchFailure = lines.find((l) => !l.activityId && l.status !== 'attached');
+    if (batchFailure) {
+      const hint = batchFailure.availableGear ? ` Available gear: ${batchFailure.availableGear.join(', ')}.` : '';
+      throw new Error(`Garmin gear lookup for "${gearName}" failed: ${batchFailure.error ?? 'unknown error'}.${hint}`);
+    }
+
+    return ids.map((activityId) => {
+      const line = lines.find((l) => l.activityId === activityId);
+      if (!line) return { activityId, attached: false, error: 'no result returned for this activity id' };
+      return { activityId, attached: line.status === 'attached', error: line.error };
+    });
+  }
+
+  /**
+   * Recent activities from Garmin's own history, newest first. Used to
+   * recover a correct activity id when a stored one turns out to be wrong
+   * (e.g. the pre-fix uploader bug that stored the import batch id instead
+   * of the real activity id) by matching on start time.
+   */
+  /**
+   * Find the Garmin activity whose start time is closest to `start`, within
+   * `toleranceMs`. Used when the uploader couldn't get the activity id from
+   * Garmin directly. Retries briefly since a fresh upload can take a few
+   * seconds to show up in the activity list.
+   *
+   * Refuses to guess: if more than one activity is in the window (e.g. the
+   * same workout was also recorded on a watch), only an exact name match is
+   * accepted; otherwise returns undefined so nothing gets tagged wrongly.
+   */
+  async findActivityByStart(
+    start: Date,
+    name: string,
+    toleranceMs = 5 * 60 * 1000,
+    tries = 3,
+    delayMs = 5000,
+  ): Promise<string | undefined> {
+    for (let attempt = 1; attempt <= tries; attempt++) {
+      const recent = await this.listRecent(20);
+      const inWindow = pickByStart(recent, start, toleranceMs);
+      if (inWindow.length === 1) return inWindow[0].activityId;
+      if (inWindow.length > 1) {
+        const named = inWindow.filter((a) => (a.name ?? '').trim() === name.trim());
+        return named.length === 1 ? named[0].activityId : undefined;
+      }
+      if (attempt < tries) await new Promise((r) => setTimeout(r, delayMs));
+    }
+    return undefined;
+  }
+
+  async listRecent(limit = 50): Promise<RecentActivity[]> {
+    let stdout: string;
+    try {
+      const res = await execFileAsync(PYTHON_BIN, [RECENT_SCRIPT, this.tokenDir, String(limit)], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      stdout = res.stdout;
+    } catch (err) {
+      const e = err as { stdout?: string; message?: string };
+      if (!e.stdout) throw new Error(`Garmin recent-activities lookup failed to run: ${e.message ?? String(err)}`);
+      stdout = e.stdout;
+    }
+
+    const results: RecentActivity[] = [];
+    for (const l of stdout.split(/\r?\n/)) {
+      if (!l.startsWith('RESULT:')) continue;
+      try {
+        const parsed = JSON.parse(l.slice('RESULT:'.length));
+        if (parsed.status === 'error' || parsed.status === 'auth_error') {
+          throw new Error(parsed.error ?? 'unknown error listing recent activities');
+        }
+        results.push(parsed as RecentActivity);
+      } catch (e) {
+        if (e instanceof SyntaxError) continue;
+        throw e;
+      }
+    }
+    return results;
+  }
+}
+
+/** Activities whose GMT start is within `toleranceMs` of `start`. Exported for tests. */
+export function pickByStart(recent: RecentActivity[], start: Date, toleranceMs: number): RecentActivity[] {
+  return recent.filter((a) => {
+    if (!a.startTimeGMT) return false;
+    const t = Date.parse(a.startTimeGMT.replace(' ', 'T') + 'Z');
+    return !Number.isNaN(t) && Math.abs(t - start.getTime()) <= toleranceMs;
+  });
 }
 
 function interpret(res: UploaderResult): UploadResult {
   if (res.status === 'duplicate') return { status: 'duplicate' };
-  if (res.status === 'uploaded') return { status: 'uploaded', uploadId: res.uploadId };
+  if (res.status === 'uploaded') {
+    return {
+      status: 'uploaded',
+      activityId: res.activityId ? String(res.activityId) : undefined,
+      importId: res.importId ?? undefined,
+    };
+  }
   throw new Error(`Garmin upload ${res.status}: ${res.error ?? 'unknown error'}`);
 }
 

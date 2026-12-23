@@ -37,6 +37,8 @@ export interface Config {
   pollIntervalMinutes: number;
   /** How many recent activities a poll examines (catches back-to-back workouts). */
   pollLookback: number;
+  /** Optional Garmin gear name (e.g. "Tonal") attached to every synced activity. Unset = skip. */
+  garminGearName?: string;
 }
 
 function unit(name: string, fallback: 'lb' | 'kg'): 'lb' | 'kg' {
@@ -79,5 +81,6 @@ export function loadConfig(): Config {
     garminDisplayUnit: unit('GARMIN_DISPLAY_UNIT', 'kg'),
     pollIntervalMinutes,
     pollLookback: Math.max(1, integer('POLL_LOOKBACK', 3)),
+    garminGearName: optional('GARMIN_GEAR_NAME', '').trim() || undefined,
   };
 }

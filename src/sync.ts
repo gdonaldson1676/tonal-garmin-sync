@@ -256,14 +256,56 @@ export class SyncService {
     const bytes = encodeFit(workout, this.config.garminDisplayUnit);
     const upload = await this.garmin!.uploadFit(bytes, workout.name);
 
-    await this.store.recordSync({
+    // Record the sync BEFORE any follow-up Garmin calls (id lookup, gear).
+    // Those are nice-to-haves on top of a successful upload: if one hangs or
+    // fails, a workout that already uploaded must still come out of this
+    // function recorded as synced, not lost to a slow/broken follow-up call.
+    const record = {
       activityId,
       name: workout.name,
       syncedAt: new Date().toISOString(),
       garminStatus: upload.status,
-      garminUploadId: upload.uploadId,
+      // Real Garmin activity id (never the import-batch id). May be filled
+      // in just below if Garmin didn't report it in the upload reply.
+      garminUploadId: upload.activityId as string | undefined,
       setCount: workout.sets.length,
-    });
+    };
+    await this.store.recordSync(record);
+
+    let garminActivityId = upload.activityId;
+    if (upload.status === 'uploaded' && !garminActivityId) {
+      // Garmin processed the upload asynchronously and never told us the
+      // activity id. Match it by start time rather than guess.
+      try {
+        garminActivityId = await this.garmin!.findActivityByStart(workout.startTime, workout.name);
+        if (garminActivityId) {
+          console.log(`[sync] ${activityId} -> Garmin activity id ${garminActivityId} (matched by start time)`);
+          await this.store.recordSync({ ...record, garminUploadId: garminActivityId });
+        } else {
+          console.warn(
+            `[sync] ${activityId} uploaded but no Garmin activity id found (import ${upload.importId ?? '?'}); ` +
+              `run fix-garmin-ids later to recover it`,
+          );
+        }
+      } catch (err) {
+        console.warn(`[sync] activity id lookup failed for ${activityId}: ${(err as Error).message}`);
+      }
+    }
+
+    if (upload.status === 'uploaded' && garminActivityId && this.config.garminGearName) {
+      try {
+        const [result] = await this.garmin!.attachGear(this.config.garminGearName, [garminActivityId]);
+        if (result?.attached) {
+          console.log(`[sync] ${activityId} -> gear "${this.config.garminGearName}" attached`);
+        } else {
+          console.warn(
+            `[sync] ${activityId} -> gear "${this.config.garminGearName}" NOT attached: ${result?.error ?? 'unknown reason'}`,
+          );
+        }
+      } catch (err) {
+        console.warn(`[sync] gear attach failed for ${activityId}: ${(err as Error).message}`);
+      }
+    }
 
     console.log(`[sync] ${activityId} -> Garmin: ${upload.status}`);
     return {

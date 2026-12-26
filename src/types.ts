@@ -19,6 +19,10 @@ export interface TonalActivitySummaryLoose {
   workoutActivityId?: string;
   workoutId?: string;
   name?: string;
+  /** Set when the workout was done as part of a program. */
+  programName?: string | null;
+  /** Tonal's label: "Strength", "Yoga", ... Missing on custom workouts. */
+  primaryTrainingTypeName?: string | null;
   completed?: boolean;
   /**
    * "Internal" for workouts actually performed on the Tonal. Tonal's Apple Health

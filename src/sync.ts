@@ -2,6 +2,7 @@ import type { Config } from './config.js';
 import { Tonal, activityIdOf, isAuthFailure, isHttpStatus, isSyncable } from './tonal.js';
 import { Movements } from './movements.js';
 import { Garmin } from './garmin.js';
+import { detailsFor } from './garmin-types.js';
 import { Store } from './store.js';
 import { barLoadFactor, encodeFit, normalizeWorkout } from './fit.js';
 import type { SetHistoryRow, TonalActivitySummaryLoose, TonalSetActivityLoose } from './types.js';
@@ -305,6 +306,26 @@ export class SyncService {
         }
       } catch (err) {
         console.warn(`[sync] gear attach failed for ${activityId}: ${(err as Error).message}`);
+      }
+    }
+
+    if (garminActivityId) {
+      // Garmin titles every FIT upload after its sport ("Strength Training")
+      // and files it as Uncategorized. Carry Tonal's names and training type
+      // across, plus the configured event type.
+      try {
+        const details = detailsFor(workout.name, summary, this.config);
+        if (details.name || details.activityType || details.eventType) {
+          const res = await this.garmin!.setDetails(garminActivityId, details);
+          const now = res.now ? ` (now "${res.now.name}", ${res.now.typeKey}, ${res.now.eventTypeKey})` : '';
+          if (res.status === 'updated') {
+            console.log(`[sync] ${activityId} -> Garmin details set: ${res.applied?.join(', ')}${now}`);
+          } else {
+            console.warn(`[sync] ${activityId} -> Garmin details ${res.status}: ${JSON.stringify(res.errors ?? {})}${now}`);
+          }
+        }
+      } catch (err) {
+        console.warn(`[sync] Garmin details update failed for ${activityId}: ${(err as Error).message}`);
       }
     }
 

@@ -20,6 +20,8 @@ import path from 'node:path';
 import { barLoadFactor, normalizeWorkout } from '../src/fit.js';
 import { Garmin } from '../src/garmin.js';
 import type { RecentActivity } from '../src/garmin.js';
+import { garminTitle, garminTypeForTonal } from '../src/garmin-types.js';
+import type { ActivityDetails } from '../src/garmin-types.js';
 import type { Movements } from '../src/movements.js';
 import { Tonal, isSyncable, isAuthFailure, isHttpStatus } from '../src/tonal.js';
 import { SyncService } from '../src/sync.js';
@@ -47,7 +49,7 @@ const feed = [
   { id: 'b', name: 'Apple Health Run', completed: true, activityType: 'External', workoutId: null, timestamp: '2026-01-02T10:00:00Z' },
   { id: 'c', name: 'Real 2 (404s)', completed: true, activityType: 'Internal', timestamp: '2026-01-03T10:00:00Z' },
   { id: 'd', name: 'Deleted', completed: true, activityType: 'Internal', deletedAt: '2026-01-04T00:00:00Z', timestamp: '2026-01-04T10:00:00Z' },
-  { id: 'e', name: 'Real 3', completed: true, activityType: 'Internal', timestamp: '2026-01-05T10:00:00Z' },
+  { id: 'e', name: 'Real 3', completed: true, activityType: 'Internal', timestamp: '2026-01-05T10:00:00Z', programName: 'Pumped', primaryTrainingTypeName: 'Yoga' },
 ];
 (tonal as unknown as Record<string, unknown>).getActivitySummaries = async () => feed;
 
@@ -185,7 +187,16 @@ console.log('\n== a watch recording is not mistaken for the upload ==');
   check('two at the same time: exact name wins', (await find([ours, { ...twin, name: 'W' }])) === 'twin');
 }
 
-console.log('\n== a duplicate still gets its Garmin id and gear ==');
+console.log('\n== Garmin title and activity type ==');
+check('program name goes in front', garminTitle('WO13 (W3D3)', 'Pumped') === 'Pumped - WO13 (W3D3)');
+check('no program: just the workout name', garminTitle('Leg Day', undefined) === 'Leg Day' && garminTitle('Leg Day', ' ') === 'Leg Day');
+check('program already in the name is not repeated', garminTitle('Pumped: Finale', 'Pumped') === 'Pumped: Finale');
+check('program inside another word is still added', garminTitle('Hardcore Abs', 'Core') === 'Core - Hardcore Abs');
+check('Mat Pilates is Pilates', garminTypeForTonal('Mat Pilates')?.typeKey === 'pilates');
+check('High Intensity stays as uploaded', garminTypeForTonal('High Intensity') === undefined);
+check('no label stays as uploaded', garminTypeForTonal(null) === undefined);
+
+console.log('\n== a duplicate still gets its Garmin id, gear and details ==');
 {
   const dir3 = await fs.mkdtemp(path.join(os.tmpdir(), 'tgs-test-'));
   const dup = new SyncService({
@@ -194,6 +205,7 @@ console.log('\n== a duplicate still gets its Garmin id and gear ==');
   });
   await dup.init();
   const tagged: string[] = [];
+  let sent: ActivityDetails | undefined;
   sessionDead = false;
   Object.assign(dup, {
     tonal: client,
@@ -205,6 +217,10 @@ console.log('\n== a duplicate still gets its Garmin id and gear ==');
         tagged.push(...ids);
         return ids.map((activityId) => ({ activityId, attached: true }));
       },
+      setDetails: async (activityId: string, details: ActivityDetails) => {
+        sent = details;
+        return { activityId, status: 'updated' };
+      },
     },
   });
   const [res] = await dup.runSyncRecent(1);
@@ -212,6 +228,11 @@ console.log('\n== a duplicate still gets its Garmin id and gear ==');
   check('still reported as a duplicate', res.status === 'duplicate', `got ${res.status}`);
   check('its Garmin id is saved', saved.syncedActivities.e?.garminUploadId === 'g1');
   check('gear is attached', tagged.join() === 'g1');
+  check('title and type are set', sent?.name === 'Pumped - detail-e' && sent.activityType?.typeKey === 'yoga', JSON.stringify(sent));
+  const odd = { ...feed[4], id: 'odd', programName: { unexpected: true } };
+  Object.assign(dup, { tonal: Object.assign(Object.create(client), { getActivitySummaries: async () => [odd] }) });
+  const [oddRes] = await dup.runSyncRecent(1);
+  check('unexpected Tonal data does not fail the sync', oddRes.status === 'duplicate', `got ${oddRes.status}`);
   await fs.rm(dir3, { recursive: true, force: true });
 }
 

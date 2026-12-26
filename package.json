@@ -13,6 +13,7 @@
     "backfill": "tsx scripts/backfill.ts",
     "add-gear": "tsx scripts/add-gear.ts",
     "fix-garmin-ids": "tsx scripts/fix-garmin-ids.ts",
+    "apply-details": "tsx scripts/apply-details.ts",
     "inspect:fit": "tsx scripts/inspect-fit.ts",
     "check:hr": "tsx scripts/check-hr.ts",
     "dump:catalog": "tsx scripts/dump-catalog.ts",
